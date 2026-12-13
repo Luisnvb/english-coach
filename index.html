@@ -308,6 +308,13 @@ fieldset input, fieldset select { min-height: 48px; border-radius: 10px; border:
       <details><summary>Ver los datos</summary><table id="tbl-minutes"></table></details>
     </div>
     <div class="card">
+      <h3>Palabras por turno</h3>
+      <p class="hint">Cuánto hablas cada vez que te toca. Cuanto más alta, mejor: respuestas más largas = más soltura.</p>
+      <div id="chart-words" class="chart"></div>
+      <p id="tip-words" class="tip" aria-live="polite"></p>
+      <details><summary>Ver los datos</summary><table id="tbl-words"></table></details>
+    </div>
+    <div class="card">
       <h3>Errores cada 10 turnos</h3>
       <p class="hint">Cuanto más baja, mejor. Es una tendencia aproximada: el resumen guarda como mucho 3 errores por sesión.</p>
       <div id="chart-errors" class="chart"></div>
@@ -416,7 +423,9 @@ const LEVELS = {
 - Ask one simple, concrete question (yes/no or either/or questions are fine).
 - Be extra encouraging. Only add a correction when the mistake makes the meaning unclear.`,
   },
-  normal: { label: "Normal", desc: "Conversación a tu nivel (B1).", pace: 1, rules: "" },
+  normal: { label: "Normal", desc: "Conversación a tu nivel (B1).", pace: 1,
+    rules: `LEVEL: NORMAL.
+- If the learner gives very short answers (under ~5 words) two turns in a row, gently invite them to say a bit more (for example "Tell me more!" or ask for one detail or example). Don't do it every turn.` },
   challenge: {
     label: "🔥 Desafío", desc: "Sam te pide respuestas más largas y usa vocabulario más rico.", pace: 1,
     rules: `LEVEL: CHALLENGE (overrides the length and vocabulary rules above). Push the learner a bit beyond B1.
@@ -1109,6 +1118,12 @@ async function practise(target, btn, out) {
   }
 }
 
+// Palabras que ha dicho el alumno en la sesión (sin la instrucción de arranque).
+function learnerWords() {
+  return state.messages.slice(1).filter(m => m.role === "user")
+    .reduce((n, m) => n + m.content.split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length, 0);
+}
+
 function sendUser(text) {
   text = text.trim();
   if (!text) return;
@@ -1265,7 +1280,7 @@ async function finishSession() {
     await store.saveSession({
       id: `s_${today}T${String(now.getHours()).padStart(2, "0")}-${String(now.getMinutes()).padStart(2, "0")}`,
       date: today, mode: state.scenario ? "roleplay" : "free", scenario: state.scenario ? state.scenario.id : null,
-      minutes, turns: state.turns, errorIds: saved.map(e => e.id), phrases: summary.phrases, level: level(),
+      minutes, turns: state.turns, words: learnerWords(), errorIds: saved.map(e => e.id), phrases: summary.phrases, level: level(),
     });
     savedMsg = saved.length ? `${saved.length} ${saved.length === 1 ? "error guardado" : "errores guardados"} en tu banco.` : "Sin errores nuevos que guardar.";
     if (rev.length) {
@@ -1275,7 +1290,7 @@ async function finishSession() {
   } catch (e) {
     savedMsg = `No se ha podido guardar: ${e.message}`;
   }
-  showSummary(summary, minutes, state.turns, savedMsg);
+  showSummary(summary, minutes, state.turns, savedMsg, learnerWords());
   endSession();
 }
 
@@ -1299,9 +1314,11 @@ function errorItem(e) {
   return li;
 }
 
-function showSummary(sum, minutes, turns, savedMsg) {
+function showSummary(sum, minutes, turns, savedMsg, words = 0) {
   $("sum-feedback").textContent = sum.feedback_es || "¡Buen trabajo! Sigue practicando.";
-  $("sum-meta").textContent = `${minutes} min · ${turns} ${turns === 1 ? "turno" : "turnos"}`;
+  const avg = turns ? Math.round(words / turns * 10) / 10 : 0;
+  $("sum-meta").textContent = `${minutes} min · ${turns} ${turns === 1 ? "turno" : "turnos"}`
+    + (turns ? ` · ${esNum(avg)} palabras por turno` : "");
   const el = $("sum-errors"); el.innerHTML = "";
   if (sum.errors.length) sum.errors.forEach(e => el.append(errorItem(e)));
   else el.innerHTML = '<li class="none">No hay errores importantes en esta sesión.</li>';
@@ -1389,8 +1406,13 @@ function weeklyStats(sessions, n = 8) {
     const w = weeks.find(x => x.start === weekStart(s.date));
     if (!w) continue;
     w.minutes += s.minutes || 0; w.sessions++; w.turns += s.turns || 0; w.errors += (s.errorIds || []).length;
+    // Las sesiones anteriores a contar palabras no tienen el dato: no cuentan para la media.
+    if (typeof s.words === "number" && s.turns) { w.words = (w.words || 0) + s.words; w.wordTurns = (w.wordTurns || 0) + s.turns; }
   }
-  for (const w of weeks) w.rate = w.turns ? Math.round(w.errors / w.turns * 100) / 10 : null;
+  for (const w of weeks) {
+    w.rate = w.turns ? Math.round(w.errors / w.turns * 100) / 10 : null;
+    w.wpt = w.wordTurns ? Math.round(w.words / w.wordTurns * 10) / 10 : null;
+  }
   return weeks;
 }
 
@@ -1475,9 +1497,14 @@ async function openProgress() {
   const label = (w, isNow) => isNow ? "Esta semana" : `Semana del ${shortDay(w.start)}`;
   weekChart($("chart-minutes"), $("tip-minutes"), weeks, { kind: "bar", value: w => w.minutes,
     describe: (w, isNow) => `${label(w, isNow)}: ${w.minutes} min en ${w.sessions} ${w.sessions === 1 ? "sesión" : "sesiones"}.` });
+  weekChart($("chart-words"), $("tip-words"), weeks, { kind: "line", value: w => w.wpt,
+    describe: (w, isNow) => w.wpt == null ? `${label(w, isNow)}: sin datos.`
+      : `${label(w, isNow)}: ${esNum(w.wpt)} palabras por turno (${w.words} en ${w.wordTurns} turnos).` });
+  fillTable($("tbl-words"), ["Semana", "Por turno", "Palabras", "Turnos"],
+    weeks.map((w, i) => [label(w, i === weeks.length - 1), w.wpt == null ? "—" : esNum(w.wpt), w.words || 0, w.wordTurns || 0]));
   weekChart($("chart-errors"), $("tip-errors"), weeks, { kind: "line", value: w => w.rate,
     describe: (w, isNow) => w.rate == null ? `${label(w, isNow)}: sin sesiones.`
-      : `${label(w, isNow)}: ${esNum(w.rate)} errores cada 10 turnos (${w.errors} en ${w.turns} turnos).` });
+      : `${label(w, isNow)}: ${esNum(w.rate)} ${w.rate === 1 ? "error" : "errores"} cada 10 turnos (${w.errors} en ${w.turns} turnos).` });
   fillTable($("tbl-minutes"), ["Semana", "Minutos", "Sesiones"], weeks.map((w, i) => [label(w, i === weeks.length - 1), w.minutes, w.sessions]));
   fillTable($("tbl-errors"), ["Semana", "Cada 10 turnos", "Errores", "Turnos"],
     weeks.map((w, i) => [label(w, i === weeks.length - 1), w.rate == null ? "—" : esNum(w.rate), w.errors, w.turns]));
