@@ -128,6 +128,19 @@ Escenarios iniciales (datos en un array JS, fácil de ampliar):
 | Reunión | Compañero de equipo | Dar una actualización y pedir más plazo |
 | Atención al cliente | Agente telefónico | Reclamar un pedido que no llegó |
 
+Añadidos en diciembre de 2026 (el usuario es desarrollador de software). Cada escenario tiene `group`; las entrevistas llevan `turns: 10` y unas reglas extra (una pregunta por turno, repregunta si la respuesta es vaga):
+
+| Grupo | Escenario | Personaje del tutor | Objetivo del usuario |
+| --- | --- | --- | --- |
+| Mi trabajo | Daily | Team lead | Ayer, hoy y un bloqueo |
+| Mi trabajo | Revisión de código | Desarrollador senior | Aceptar un comentario y rebatir otro |
+| Mi trabajo | Explicar un bug | PM sin perfil técnico | Qué falló, cómo se arregla y cuándo |
+| Mi trabajo | Nueva funcionalidad | Product owner | Aclarar requisitos y negociar el plazo |
+| Mi trabajo | Reunión de trabajo | Compañero de equipo | Dar una actualización y pedir más plazo |
+| Entrevistas | Primera llamada con RR. HH. (sustituye a «Entrevista de trabajo», mismo id) | Recruiter | Presentarse, por qué cambiar, preguntar por la empresa |
+| Entrevistas | Entrevista técnica | Ingeniero senior | Explicar un proyecto, sus tecnologías y el problema más difícil |
+| Entrevistas | Entrevista de comportamiento | Engineering manager | Ejemplos de equipo, conflicto y error |
+
 **3. Resumen de sesión (devuelve JSON)**
 
 ```
@@ -225,10 +238,10 @@ Hechas (diciembre de 2026):
 - [x] Pantalla «Tu progreso» con gráficas semanales (minutos, errores cada 10 turnos, banco, errores repetidos)
 - [x] Palabras por turno (resumen, gráfica y aviso de Sam en nivel Normal)
 - [x] Gasto aproximado de la API en Ajustes
+- [x] Role-plays de desarrollador de software y entrevistas de trabajo (lista agrupada: 💼 Mi trabajo, 🎤 Entrevistas, 🌍 Día a día)
 
 Pendientes:
 
-- [ ] **Role-plays de tu trabajo.** Apartado «💼 Mi trabajo» arriba de la lista. Antes hay que saber a qué te dedicas y 3-4 situaciones reales (con quién hablas, qué tienes que conseguir, qué lo complica) y el vocabulario que debe salir.
 - [ ] **Pronunciación.** Detectar palabras que el reconocimiento confunde a menudo (beach/bitch, walk/work) y guardarlas en el banco como tipo «pronunciación». Es la menos fiable: depende de los fallos del reconocimiento de voz.
 - [ ] **Recordatorio diario.** Notificación a la hora que elijas si aún no has practicado ese día, para no romper la racha.
 - [ ] **Sesión rápida de 5 minutos.** Botón «Rápida» que termina sola a los 5 minutos con el resumen.

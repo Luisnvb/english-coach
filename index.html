@@ -72,6 +72,8 @@ button:disabled { opacity: .5; cursor: default; }
 .scenario { text-align: left; width: 100%; min-height: 72px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); padding: 12px 14px; display: grid; gap: 2px; }
 .scenario b { font-size: 1.05rem; }
 .scenario span { color: var(--muted); font-size: .92rem; }
+.scenario-group { font-weight: 700; font-size: .95rem; color: var(--muted); margin-top: 10px; }
+.scenario-group:first-child { margin-top: 0; }
 
 .msg { max-width: 88%; padding: 10px 14px; border-radius: 16px; overflow-wrap: anywhere; display: grid; gap: 6px; }
 .msg.tutor { align-self: flex-start; background: var(--tutor); border-bottom-left-radius: 4px; }
@@ -263,7 +265,7 @@ fieldset input, fieldset select { min-height: 48px; border-radius: 10px; border:
       <h2 id="h-scenarios">Elige un role-play</h2>
       <button class="icon-btn close-screen" aria-label="Cerrar">✕</button>
     </div>
-    <p class="hint">Sam hace un papel y tú tienes un objetivo. Termina cuando lo consigas o tras unos 8 turnos.</p>
+    <p class="hint">Sam hace un papel y tú tienes un objetivo. Termina cuando lo consigas o tras unos 8 turnos (10 en las entrevistas).</p>
     <ul id="scenario-list" class="list"></ul>
   </div>
 </section>
@@ -410,7 +412,10 @@ Rules:
 
 const ROLEPLAY_RULES = `ROLE-PLAY: {title}. You play {role}. Setting: {setting}.
 Learner's goal: {goal}.
-Stay in character. Create one small complication. After the goal is reached or ~8 turns, step out of character with: "Great job! Tap Finish to see your summary."`;
+Stay in character. Create one small complication. After the goal is reached or ~{turns} turns, step out of character with: "Great job! Tap Finish to see your summary."`;
+
+// Reglas extra de las entrevistas: se añaden al escenario.
+const INTERVIEW_RULES = `INTERVIEW: ask realistic interview questions, one per turn. If an answer is vague or very short, ask one follow-up ("Can you give me an example?", "What was your role exactly?") before the next question. Stay friendly but professional. Don't step out of character to teach until the end, except for the usual one-line correction.`;
 
 const HINT_PROMPT = `You help a Spanish-speaking English learner (B1) who is in the middle of a spoken conversation.
 They said something in Spanish that they don't know how to say in English.
@@ -447,30 +452,69 @@ const LEVELS = {
 };
 const level = () => LEVELS[prefs.read().level] ? prefs.read().level : "normal";
 
+// Grupos de la lista de role-plays, en este orden.
+const SCENARIO_GROUPS = [
+  { id: "work", label: "💼 Mi trabajo" },
+  { id: "interview", label: "🎤 Entrevistas" },
+  { id: "daily", label: "🌍 Día a día" },
+];
+
 const SCENARIOS = [
-  { id: "interview", title: "Job interview", role: "an HR manager at a mid-sized tech company", setting: "a video job interview for an office job",
-    goal: "Introduce yourself and explain one achievement you are proud of",
-    title_es: "Entrevista de trabajo", goal_es: "Preséntate y explica un logro del que estés orgulloso." },
-  { id: "hotel", title: "Hotel check-in", role: "a hotel receptionist", setting: "the front desk of a city-centre hotel in the evening",
+  // --- Trabajo: desarrollador de software ---
+  { id: "standup", group: "work", title: "Daily stand-up", role: "the team lead of a software team who runs the daily stand-up",
+    setting: "a 15-minute daily stand-up on a video call with a distributed development team",
+    goal: "Say what you did yesterday, what you will do today, and explain one blocker clearly enough to get help",
+    title_es: "Daily", goal_es: "Cuenta qué hiciste ayer, qué harás hoy y explica un bloqueo para que te ayuden." },
+  { id: "codereview", group: "work", title: "Code review", role: "a senior developer who left several comments on the learner's pull request",
+    setting: "a short call to discuss the review comments on the learner's pull request",
+    goal: "Explain why you wrote the code that way, accept one suggestion and politely disagree with another",
+    title_es: "Revisión de código", goal_es: "Defiende tu pull request: acepta un comentario y rebate otro con educación." },
+  { id: "bug", group: "work", title: "Explaining a bug", role: "a non-technical product manager who is worried because users are complaining",
+    setting: "a quick call after a bug reached production",
+    goal: "Explain what went wrong in simple, non-technical words, what you are doing to fix it and when it will be fixed",
+    title_es: "Explicar un bug", goal_es: "Explica a una PM sin perfil técnico qué falló, cómo lo arreglas y cuándo estará." },
+  { id: "feature", group: "work", title: "New feature planning", role: "a product owner who wants a new feature quickly and has unclear requirements",
+    setting: "a planning meeting about a new feature for the app the learner works on",
+    goal: "Ask questions to understand what the feature must do, then give an estimate and push back on an unrealistic deadline",
+    title_es: "Nueva funcionalidad", goal_es: "Aclara los requisitos con preguntas, estima y negocia un plazo realista." },
+  // --- Entrevistas para un puesto de desarrollador ---
+  { id: "interview", group: "interview", title: "Recruiter screening call", role: "a friendly recruiter at an international software company",
+    setting: "a 20-minute first video call for a software developer position",
+    goal: "Introduce yourself, explain why you are looking for a new job, describe your experience and ask one question about the company",
+    title_es: "Primera llamada con RR. HH.", goal_es: "Preséntate, explica por qué buscas cambio y pregunta algo sobre la empresa.",
+    turns: 10, extra: INTERVIEW_RULES },
+  { id: "techinterview", group: "interview", title: "Technical interview", role: "a senior software engineer who interviews candidates",
+    setting: "a technical interview (no live coding) for a software developer position",
+    goal: "Describe a project you built, the technologies you chose and why, and the hardest problem you solved",
+    title_es: "Entrevista técnica", goal_es: "Habla de un proyecto tuyo: tecnologías, por qué las elegiste y el problema más difícil.",
+    turns: 10, extra: INTERVIEW_RULES },
+  { id: "behavioral", group: "interview", title: "Behavioural interview", role: "an engineering manager who asks behavioural questions",
+    setting: "the final interview for a software developer position",
+    goal: "Answer questions about teamwork, a conflict and a mistake you made, using concrete examples (situation, action, result)",
+    title_es: "Entrevista de comportamiento", goal_es: "Responde con ejemplos reales: trabajo en equipo, un conflicto y un error que cometiste.",
+    turns: 10, extra: INTERVIEW_RULES },
+  // --- Día a día ---
+  { id: "hotel", group: "daily", title: "Hotel check-in", role: "a hotel receptionist", setting: "the front desk of a city-centre hotel in the evening",
     goal: "Check in, then get moved to a different room because yours is too noisy",
     title_es: "Hotel", goal_es: "Haz el check-in y consigue que te cambien de habitación por el ruido." },
-  { id: "restaurant", title: "Restaurant", role: "a waiter", setting: "a busy restaurant at dinner time",
+  { id: "restaurant", group: "daily", title: "Restaurant", role: "a waiter", setting: "a busy restaurant at dinner time",
     goal: "Order a meal while explaining a food allergy, then ask for the bill",
     title_es: "Restaurante", goal_es: "Pide la cena explicando una alergia y luego pide la cuenta." },
-  { id: "doctor", title: "Doctor's appointment", role: "a GP (a female family doctor)", setting: "a short appointment at a local clinic",
+  { id: "doctor", group: "daily", title: "Doctor's appointment", role: "a GP (a female family doctor)", setting: "a short appointment at a local clinic",
     goal: "Describe your symptoms and make sure you understand the treatment",
     title_es: "Médico", goal_es: "Describe tus síntomas y asegúrate de entender el tratamiento." },
-  { id: "meeting", title: "Team meeting", role: "a teammate who leads the weekly meeting", setting: "a weekly project meeting at work",
+  { id: "meeting", group: "work", title: "Team meeting", role: "a teammate who leads the weekly meeting", setting: "a weekly project meeting at work",
     goal: "Give an update on your task and ask for more time to finish it",
     title_es: "Reunión de trabajo", goal_es: "Da una actualización de tu tarea y pide más plazo." },
-  { id: "support", title: "Customer service call", role: "a customer service agent on the phone", setting: "a phone call to an online shop",
+  { id: "support", group: "daily", title: "Customer service call", role: "a customer service agent on the phone", setting: "a phone call to an online shop",
     goal: "Complain about an order that never arrived and get a solution",
     title_es: "Atención al cliente", goal_es: "Reclama un pedido que no llegó y consigue una solución." },
 ];
 
 function roleplayRules(sc) {
   return ROLEPLAY_RULES.replace("{title}", sc.title).replace("{role}", sc.role)
-    .replace("{setting}", sc.setting).replace("{goal}", sc.goal);
+    .replace("{setting}", sc.setting).replace("{goal}", sc.goal).replace("{turns}", sc.turns || 8)
+    + (sc.extra ? "\n" + sc.extra : "");
 }
 
 function reviewRules(items) {
@@ -1657,16 +1701,22 @@ async function refreshHome() {
 function openScenarios() {
   const list = $("scenario-list");
   list.innerHTML = "";
-  for (const sc of SCENARIOS) {
-    const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.className = "scenario";
-    const t = document.createElement("b"); t.textContent = sc.title_es;
-    const g = document.createElement("span"); g.textContent = sc.goal_es;
-    b.append(t, g);
-    b.addEventListener("click", () => { hideScreens(); history.replaceState({ session: true }, ""); startSession(sc); });
-    li.append(b);
-    list.append(li);
+  for (const grp of SCENARIO_GROUPS) {
+    const h = document.createElement("li");
+    h.className = "scenario-group";
+    h.textContent = grp.label;
+    list.append(h);
+    for (const sc of SCENARIOS.filter(s => s.group === grp.id)) {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.className = "scenario";
+      const t = document.createElement("b"); t.textContent = sc.title_es;
+      const g = document.createElement("span"); g.textContent = sc.goal_es;
+      b.append(t, g);
+      b.addEventListener("click", () => { hideScreens(); history.replaceState({ session: true }, ""); startSession(sc); });
+      li.append(b);
+      list.append(li);
+    }
   }
   openScreen("scenarios");
 }
