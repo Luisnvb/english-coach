@@ -443,37 +443,48 @@ const voice = (() => {
       return new Promise((resolve, reject) => {
         // Cada pausa de Android cierra una frase: se guardan por separado para poder borrar la última.
         const segs = [];
-        let interim = "", stopped = false, failed = null, rec = null;
+        let interim = "", stopped = false, failed = null, rec = null, done = false, timer = null;
         const text = () => [...segs, interim.trim()].filter(Boolean).join(" ");
-        const finish = () => { session = null; resolve(text()); };
+        const settle = (fn) => { if (done) return; done = true; clearTimeout(timer); session = null; fn(); };
+        const finish = () => settle(() => resolve(text()));
+        const fail = (code) => settle(() => reject(new VoiceError(code)));
         const start = () => {
-          rec = new SR();
-          rec.lang = prefs.read().accent;
-          rec.interimResults = true;
-          rec.continuous = false;
-          rec.onresult = (e) => {
+          // Solo cuenta el reconocedor actual: uno abortado o antiguo puede seguir mandando eventos tarde.
+          const r = new SR();
+          rec = r;
+          r.lang = prefs.read().accent;
+          r.interimResults = true;
+          r.continuous = false;
+          r.onresult = (e) => {
+            if (r !== rec || r.dropped || done) return;
             interim = "";
             for (let i = e.resultIndex; i < e.results.length; i++) {
-              const r = e.results[i];
-              if (r.isFinal) { const t = r[0].transcript.trim(); if (t) segs.push(t); }
-              else interim += r[0].transcript;
+              const x = e.results[i];
+              if (x.isFinal) { const t = x[0].transcript.trim(); if (t) segs.push(t); }
+              else interim += x[0].transcript;
             }
             onInterim && onInterim(text());
           };
-          rec.onerror = (e) => { if (e.error !== "no-speech" && e.error !== "aborted") failed = e.error; };
-          rec.onend = () => {
+          r.onerror = (e) => { if (r === rec && e.error !== "no-speech" && e.error !== "aborted") failed = e.error; };
+          r.onend = () => {
+            if (r !== rec || done) return;
+            if (failed) { fail(failed); return; }
+            if (stopped) { finish(); return; } // conserva la frase a medias
             interim = "";
-            if (failed) { session = null; reject(new VoiceError(failed)); return; }
-            if (stopped) { finish(); return; }
             try { start(); } catch { finish(); }
           };
-          rec.start();
+          r.start();
         };
         session = {
-          stop() { stopped = true; try { rec.stop(); } catch { finish(); } },
+          stop() {
+            stopped = true;
+            try { rec.stop(); } catch { finish(); return; }
+            // Chrome a veces no dispara onend tras stop(): sin esto la app se queda «escuchando».
+            timer = setTimeout(() => { try { rec.abort(); } catch {} finish(); }, 1500);
+          },
           // Borra la frase en curso (si aún se está reconociendo) o la última ya cerrada.
           dropLast() {
-            if (interim.trim()) { interim = ""; try { rec.abort(); } catch {} }
+            if (interim.trim()) { interim = ""; rec.dropped = true; try { rec.abort(); } catch {} }
             else if (segs.length) segs.pop();
             else return false;
             onInterim && onInterim(text());
@@ -1169,7 +1180,7 @@ $("type-form").addEventListener("submit", (e) => {
 });
 
 $("btn-finish").addEventListener("click", () => {
-  if (state.phase === "listening") { state.afterListen = "edit"; voice.stop(); return; }
+  if (state.phase === "listening") { state.afterListen = "edit"; $("status").textContent = "Un momento…"; voice.stop(); return; }
   if (state.phase !== "off" && state.phase !== "thinking") finishSession();
 });
 
