@@ -90,6 +90,15 @@ button:disabled { opacity: .5; cursor: default; }
 
 .dock { border-top: 1px solid var(--line); background: var(--bg); padding-block: 10px 14px; display: grid; gap: 8px; }
 .status { margin: 0; min-height: 1.5em; text-align: center; color: var(--muted); font-size: .95rem; }
+.hint-btn { justify-self: center; min-height: 48px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); font-weight: 700; padding: 0 18px; }
+.msg.hint { align-self: stretch; max-width: none; background: var(--fix-bg); color: var(--fix-fg); }
+.msg.hint .es { font-style: italic; }
+.msg.hint .en { font: 700 1.15rem/1.3 var(--body); }
+.msg.hint .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.msg.hint .actions button { min-height: 48px; border-radius: 10px; border: 1px solid currentColor; background: transparent; color: inherit; font-weight: 700; padding: 0 14px; }
+.msg.hint .verdict { font-size: .92rem; }
+.msg.hint .verdict b { color: var(--good); }
+.msg.hint .verdict mark { background: transparent; color: var(--bad); font-weight: 700; text-decoration: underline; }
 .dock-row { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 10px; align-items: stretch; }
 .side-btn { min-height: 64px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); font-weight: 700; font-size: .9rem; }
 .mic { min-height: 80px; border-radius: 20px; border: 0; background: var(--accent); color: var(--accent-fg); font: 700 1.2rem/1.2 var(--body); }
@@ -173,6 +182,7 @@ fieldset input, fieldset select { min-height: 48px; border-radius: 10px; border:
 
   <footer id="dock" class="dock pad" hidden>
     <p id="status" class="status"></p>
+    <button id="btn-hint" class="hint-btn" hidden>💡 ¿Cómo se dice…?</button>
     <form id="type-form" hidden>
       <input id="type-input" type="text" autocomplete="off" placeholder="Escribe en inglés…" aria-label="Escribe tu mensaje">
       <button type="submit">Enviar</button>
@@ -303,6 +313,18 @@ Rules:
 const ROLEPLAY_RULES = `ROLE-PLAY: {title}. You play {role}. Setting: {setting}.
 Learner's goal: {goal}.
 Stay in character. Create one small complication. After the goal is reached or ~8 turns, step out of character with: "Great job! Tap Finish to see your summary."`;
+
+const HINT_PROMPT = `You help a Spanish-speaking English learner (B1) who is in the middle of a spoken conversation.
+They said something in Spanish that they don't know how to say in English.
+Give the natural, simple spoken English they would say, in the first person, as if they were saying it to the other person.
+Use B1 vocabulary. Keep their meaning; don't add anything. If the Spanish is garbled by speech recognition, guess the most likely meaning.
+Reply with ONLY the English sentence: no quotes, no explanations, no alternatives.`;
+
+function hintPrompt(spanish, lastTutorLine) {
+  return HINT_PROMPT
+    + (lastTutorLine ? `\n\nThe other person just said: "${lastTutorLine}"` : "")
+    + `\n\nLearner (in Spanish): "${spanish}"`;
+}
 
 const SCENARIOS = [
   { id: "interview", title: "Job interview", role: "an HR manager at a mid-sized tech company", setting: "a video job interview for an office job",
@@ -443,7 +465,7 @@ const voice = (() => {
     // Escucha hasta que se llame a stop(). Android corta el reconocimiento tras una pausa,
     // así que se reinicia solo mientras el usuario no pulse «Enviar».
     // single: termina con la primera pausa en vez de reiniciarse (para repetir una frase).
-    listen(onInterim, { single = false } = {}) {
+    listen(onInterim, { single = false, lang = "" } = {}) {
       if (!SR) return Promise.reject(new VoiceError("unsupported"));
       if (synth) synth.cancel();
       return new Promise((resolve, reject) => {
@@ -458,7 +480,7 @@ const voice = (() => {
           // Solo cuenta el reconocedor actual: uno abortado o antiguo puede seguir mandando eventos tarde.
           const r = new SR();
           rec = r;
-          r.lang = prefs.read().accent;
+          r.lang = lang || prefs.read().accent;
           r.interimResults = true;
           r.continuous = false;
           r.onresult = (e) => {
@@ -585,6 +607,9 @@ const aiApi = {
   turn(rules, messages) {
     return this._call({ model: MODEL_CHAT, max_tokens: 1024, system: rules, messages, output_config: { effort: "low" } });
   },
+  hint(prompt) {
+    return this._call({ model: MODEL_CHAT, max_tokens: 200, messages: [{ role: "user", content: prompt }], output_config: { effort: "low" } });
+  },
   async summary(transcript, review) {
     const text = await this._call({
       model: MODEL_SUMMARY,
@@ -611,6 +636,13 @@ function makeArtifactAi(sample) {
       const input = messages.map((m, i) => i === 0 ? { role: "user", content: rules + "\n\n" + m.content } : m);
       try {
         const { text } = await sample(input, { modelTier: "quick", cache: false });
+        if (!text || !text.trim()) throw new AiError("empty");
+        return text.trim();
+      } catch (e) { throw wrap(e); }
+    },
+    async hint(prompt) {
+      try {
+        const { text } = await sample([{ role: "user", content: prompt }], { modelTier: "quick", cache: false });
         if (!text || !text.trim()) throw new AiError("empty");
         return text.trim();
       } catch (e) { throw wrap(e); }
@@ -765,12 +797,7 @@ function addTutorBubble(say, fix) {
     const t = document.createElement("div"); t.textContent = "✎ " + fix;
     f.append(t);
     const target = correctedPhrase(fix);
-    if (target && voice.canListen) {
-      const b = document.createElement("button"); b.className = "say-it"; b.textContent = "🎤 Dilo bien";
-      const v = document.createElement("div"); v.className = "verdict"; v.hidden = true;
-      b.addEventListener("click", () => { if (state.phase === "idle") practise(target, b, v); });
-      f.append(b, v);
-    }
+    if (target && voice.canListen) f.append(...sayItButton(target, "say-it"));
     el.append(f);
   }
   const b = document.createElement("button"); b.className = "replay"; b.textContent = "🔊 Repetir";
@@ -815,6 +842,7 @@ function setPhase(phase, status = "") {
   $("type-form").querySelector("button").disabled = phase === "thinking" || phase === "off";
   $("btn-finish").disabled = phase === "off" || phase === "thinking" || phase === "practice";
   $("btn-type").disabled = phase === "practice";
+  $("btn-hint").hidden = phase !== "idle" || !voice.canListen;
   $("dock").hidden = phase === "off";
   const tc = $("turn-chip");
   tc.hidden = state.turns === 0;
@@ -873,6 +901,72 @@ function compareSaid(target, said) {
   }
   const score = a.length ? 1 - d[a.length][b.length] / Math.max(a.length, b.length) : 0;
   return { score, targetWords: shown, missed };
+}
+
+// Botón «Dilo bien» y su zona de resultado, para una frase objetivo.
+function sayItButton(target, cls = "") {
+  const b = document.createElement("button"); b.className = cls; b.textContent = "🎤 Dilo bien";
+  const v = document.createElement("div"); v.className = "verdict"; v.hidden = true;
+  b.addEventListener("click", () => { if (state.phase === "idle") practise(target, b, v); });
+  return [b, v];
+}
+
+// ================= Pista: «¿Cómo se dice…?» =================
+// Escucha en español, pide la frase en inglés y la muestra aparte: no entra en la conversación.
+async function askHint() {
+  if (state.phase !== "idle") return;
+  const card = addBubble("hint", "");
+  card.textContent = "";
+  const es = document.createElement("div"); es.className = "es"; es.textContent = "…";
+  card.append(es);
+  scrollDown();
+  setPhase("practice", "Dilo en español. Pulsa «Listo» al terminar.");
+  let spanish = "";
+  try {
+    spanish = await voice.listen((t) => { es.textContent = "«" + (t || "…") + "»"; scrollDown(); }, { lang: "es-ES" });
+  } catch (e) {
+    card.remove();
+    setPhase("idle", VOICE_ERR_ES[e.code] || `Error del micrófono: ${e.code}`);
+    return;
+  }
+  if (!spanish) { card.remove(); setPhase("idle", "No te he oído. Prueba otra vez."); return; }
+  es.textContent = "«" + spanish + "»";
+  await fillHint(card, spanish);
+}
+
+async function fillHint(card, spanish) {
+  setPhase("thinking", "Buscando cómo se dice…");
+  const lastTutor = [...state.messages].reverse().find(m => m.role === "assistant");
+  try {
+    const raw = await ai.hint(hintPrompt(spanish, lastTutor ? splitReply(lastTutor.content).say : ""));
+    const english = raw.split("\n").map(l => l.trim()).filter(Boolean)[0].replace(/^["“”'‘’«»]+|["“”'‘’«»]+$/g, "");
+    const en = document.createElement("div"); en.className = "en"; en.textContent = english;
+    const actions = document.createElement("div"); actions.className = "actions";
+    const listenBtn = document.createElement("button"); listenBtn.textContent = "🔊 Escuchar";
+    listenBtn.addEventListener("click", async () => {
+      if (state.phase !== "idle") return;
+      setPhase("speaking"); await voice.speak(english); if (state.phase === "speaking") setPhase("idle");
+    });
+    const [sayBtn, verdict] = sayItButton(english);
+    actions.append(listenBtn);
+    if (voice.canListen) actions.append(sayBtn);
+    card.append(en, actions, verdict);
+    scrollDown();
+    setPhase("speaking");
+    await voice.speak(english);
+    if (state.phase === "speaking") setPhase("idle", "Ahora díselo a Sam: pulsa «Hablar».");
+  } catch (e) {
+    setPhase("idle", "");
+    const err = document.createElement("div"); err.textContent = aiErrorText(e);
+    card.append(err);
+    if (!NO_RETRY.includes(e.code)) {
+      const r = document.createElement("button"); r.textContent = "Reintentar";
+      const actions = document.createElement("div"); actions.className = "actions"; actions.append(r);
+      r.addEventListener("click", () => { if (state.phase === "idle") { err.remove(); actions.remove(); fillHint(card, spanish); } });
+      card.append(actions);
+    }
+    scrollDown();
+  }
 }
 
 async function practise(target, btn, out) {
@@ -1246,6 +1340,8 @@ $("btn-main").addEventListener("click", () => {
     case "speaking": voice.stopSpeaking(); setPhase("idle"); break;
   }
 });
+
+$("btn-hint").addEventListener("click", askHint);
 
 $("btn-type").addEventListener("click", () => {
   if (state.phase === "listening") {
