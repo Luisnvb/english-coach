@@ -355,6 +355,16 @@ fieldset input, fieldset select { min-height: 48px; border-radius: 10px; border:
       <p class="hint">Créala en console.anthropic.com y ponle un límite de gasto mensual bajo.</p>
     </fieldset>
 
+    <fieldset id="usage-box">
+      <legend>Gasto de la API</legend>
+      <div class="stats">
+        <div class="stat"><b id="usage-usd">0 $</b><span>este mes (aprox.)</span></div>
+        <div class="stat"><b id="usage-calls">0</b><span>llamadas este mes</span></div>
+      </div>
+      <p id="usage-detail" class="hint"></p>
+      <p class="hint">Es una estimación calculada en este móvil con los precios de Claude Haiku 5.5. El gasto real está en console.anthropic.com → Usage.</p>
+    </fieldset>
+
     <fieldset>
       <legend>Voz</legend>
       <label for="accent">Acento (reconocimiento y voz de Sam)
@@ -665,6 +675,26 @@ class AiError extends Error { constructor(code, detail) { super(detail || code);
 const API_URL = "https://api.anthropic.com/v1/messages";
 const MODEL_CHAT = "claude-haiku-5-5";
 const MODEL_SUMMARY = "claude-haiku-5-5";
+// Precio por millón de tokens (entrada, salida), para estimar el gasto. Comprobado en nov. 2026.
+const PRICES = { "claude-haiku-5-5": [0.10, 0.50] };
+
+// Gasto de la API por mes, guardado en este móvil. Es una estimación: el dato real está en la consola.
+const usage = {
+  month: (d = new Date()) => isoDay(d).slice(0, 7),
+  all() { try { return JSON.parse(localStorage.getItem("esc.usage") || "{}"); } catch { return {}; } },
+  record(model, u) {
+    if (!u) return;
+    // La app no usa caché: si apareciera, se cuenta como entrada normal (estimación por lo alto).
+    const tin = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+    const tout = u.output_tokens || 0;
+    const [pin, pout] = PRICES[model] || [0, 0];
+    const all = this.all(), m = this.month();
+    const cur = all[m] || { calls: 0, input: 0, output: 0, usd: 0 };
+    cur.calls++; cur.input += tin; cur.output += tout; cur.usd += (tin * pin + tout * pout) / 1e6;
+    all[m] = cur;
+    try { localStorage.setItem("esc.usage", JSON.stringify(all)); } catch {}
+  },
+};
 
 // Acepta el objeto aunque venga con texto alrededor o dentro de un bloque de código.
 function parseJsonLoose(text) {
@@ -711,6 +741,7 @@ const aiApi = {
       if (res.status >= 500) throw new AiError("overloaded", msg);
       throw new AiError("api", msg || `HTTP ${res.status}`);
     }
+    usage.record(body.model, data.usage);
     if (data.stop_reason === "refusal") throw new AiError("refusal");
     const text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("").trim();
     if (!text) throw new AiError("empty");
@@ -1734,9 +1765,25 @@ function fillVoices() {
   if (sel.value !== voiceURI) sel.value = "";
 }
 
+const fmtUsd = (v) => v === 0 ? "0 $" : v < 0.01 ? "< 0,01 $" : `${v.toFixed(2).replace(".", ",")} $`;
+const fmtTokens = (n) => n >= 1e6 ? `${esNum((n / 1e6).toFixed(1))} M` : n >= 1000 ? `${Math.round(n / 1000)} mil` : String(n);
+
+function paintUsage() {
+  const all = usage.all();
+  const cur = all[usage.month()] || { calls: 0, input: 0, output: 0, usd: 0 };
+  const prevKey = usage.month(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 15));
+  const prev = all[prevKey];
+  $("usage-usd").textContent = fmtUsd(cur.usd);
+  $("usage-calls").textContent = cur.calls;
+  $("usage-detail").textContent = `Tokens este mes: ${fmtTokens(cur.input)} de entrada y ${fmtTokens(cur.output)} de salida.`
+    + (prev ? ` Mes pasado: ${fmtUsd(prev.usd)} en ${prev.calls} llamadas.` : "");
+}
+
 function openSettings() {
   const p = prefs.read();
   $("key-box").hidden = ai.mode !== "pwa";
+  $("usage-box").hidden = ai.mode !== "pwa";
+  if (ai.mode === "pwa") paintUsage();
   $("api-key").value = prefs.apiKey();
   $("key-status").textContent = prefs.apiKey() ? "Hay una key guardada." : "Todavía no hay key.";
   $("accent").value = p.accent;

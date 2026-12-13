@@ -178,10 +178,16 @@ Dos colecciones bastan: errores y sesiones. Los nombres de campo son los mismos 
   "scenario": "hotel",
   "minutes": 12,
   "turns": 14,
+  "words": 96,
+  "level": "easy | normal | challenge",
   "errorIds": ["e_2026-10-23_1"],
   "phrases": [{"en": "Could you double-check?", "es": "¿Podría comprobarlo?"}]
 }
 ```
+
+`words` (palabras dichas por el alumno) y `level` (nivel del día) existen desde diciembre de 2026; las sesiones anteriores no los tienen.
+
+**Gasto de la API (solo PWA):** clave `esc.usage` en `localStorage`, un objeto por mes: `{"2026-12": {"calls": 85, "input": 120000, "output": 30000, "usd": 0.027}}`. Se calcula en el móvil con `usage` de cada respuesta y la tabla `PRICES`; es una estimación.
 
 **Repaso (cajas de Leitner):** caja 1 → al día siguiente, 2 → 3 días, 3 → 7 días, 4 → 21 días, 5 → dominado. Acierto: sube una caja. Fallo: vuelve a la caja 1. Al iniciar sesión se eligen hasta 3 errores con `nextReview` ≤ hoy, de la caja más baja primero.
 
@@ -207,6 +213,26 @@ Cinco fases cortas; la fase 0 decide el modo y conviene hacerla antes de escribi
 - [x] Fase 2: resumen y banco de errores — errores guardados y persistentes (23 oct 2026)
 - [x] Fase 3: role-plays y repaso — role-play de hotel y repaso al día siguiente (24 oct 2026)
 - [ ] Fase 4: pulido para el móvil
+
+## Mejoras después de la v1
+
+Hechas (diciembre de 2026):
+
+- [x] Borrar la última frase o editar lo dictado antes de enviarlo
+- [x] «Dilo bien»: repetir en voz alta la corrección de Sam y compararla palabra por palabra
+- [x] Pista en español: «¿Cómo se dice…?»
+- [x] Nivel del día: Fácil, Normal o Desafío
+- [x] Pantalla «Tu progreso» con gráficas semanales (minutos, errores cada 10 turnos, banco, errores repetidos)
+- [x] Palabras por turno (resumen, gráfica y aviso de Sam en nivel Normal)
+- [x] Gasto aproximado de la API en Ajustes
+
+Pendientes:
+
+- [ ] **Role-plays de tu trabajo.** Apartado «💼 Mi trabajo» arriba de la lista. Antes hay que saber a qué te dedicas y 3-4 situaciones reales (con quién hablas, qué tienes que conseguir, qué lo complica) y el vocabulario que debe salir.
+- [ ] **Pronunciación.** Detectar palabras que el reconocimiento confunde a menudo (beach/bitch, walk/work) y guardarlas en el banco como tipo «pronunciación». Es la menos fiable: depende de los fallos del reconocimiento de voz.
+- [ ] **Recordatorio diario.** Notificación a la hora que elijas si aún no has practicado ese día, para no romper la racha.
+- [ ] **Sesión rápida de 5 minutos.** Botón «Rápida» que termina sola a los 5 minutos con el resumen.
+- [ ] **Copia de seguridad automática.** Ahora exportar el banco es manual; si se borran los datos de Chrome se pierden los errores.
 
 ## Cómo trabajar con Claude Code
 
