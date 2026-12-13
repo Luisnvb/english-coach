@@ -78,7 +78,12 @@ button:disabled { opacity: .5; cursor: default; }
 .msg.me { align-self: flex-end; background: var(--me); color: var(--me-fg); border-bottom-right-radius: 4px; }
 .msg.me.live { opacity: .7; }
 .msg .who { font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.msg .fix { background: var(--fix-bg); color: var(--fix-fg); border-radius: 10px; padding: 6px 10px; font-size: .95rem; }
+.msg .fix { background: var(--fix-bg); color: var(--fix-fg); border-radius: 10px; padding: 6px 10px; font-size: .95rem; display: grid; gap: 4px; }
+.fix .say-it { justify-self: start; min-height: 48px; border-radius: 10px; border: 1px solid currentColor; background: transparent; color: inherit; font-weight: 700; padding: 0 14px; }
+.fix .say-it:disabled { opacity: .5; }
+.fix .verdict { font-size: .92rem; }
+.fix .verdict b { color: var(--good); }
+.fix .verdict mark { background: transparent; color: var(--bad); font-weight: 700; text-decoration: underline; }
 .msg .replay { justify-self: start; min-height: 40px; border: 0; background: transparent; color: var(--accent); font-weight: 700; padding: 0 4px; }
 .msg.error { align-self: stretch; max-width: none; background: transparent; border: 1px solid var(--bad); color: var(--bad); }
 .msg.error button { justify-self: start; min-height: 48px; border-radius: 10px; border: 1px solid var(--bad); background: var(--surface); color: var(--bad); padding: 0 16px; font-weight: 700; }
@@ -437,7 +442,8 @@ const voice = (() => {
 
     // Escucha hasta que se llame a stop(). Android corta el reconocimiento tras una pausa,
     // así que se reinicia solo mientras el usuario no pulse «Enviar».
-    listen(onInterim) {
+    // single: termina con la primera pausa en vez de reiniciarse (para repetir una frase).
+    listen(onInterim, { single = false } = {}) {
       if (!SR) return Promise.reject(new VoiceError("unsupported"));
       if (synth) synth.cancel();
       return new Promise((resolve, reject) => {
@@ -469,7 +475,7 @@ const voice = (() => {
           r.onend = () => {
             if (r !== rec || done) return;
             if (failed) { fail(failed); return; }
-            if (stopped) { finish(); return; } // conserva la frase a medias
+            if (stopped || single) { finish(); return; } // conserva la frase a medias
             interim = "";
             try { start(); } catch { finish(); }
           };
@@ -754,7 +760,19 @@ function addTutorBubble(say, fix) {
   const who = document.createElement("span"); who.className = "who"; who.textContent = "Sam";
   const p = document.createElement("div"); p.textContent = say;
   el.append(who, p);
-  if (fix) { const f = document.createElement("div"); f.className = "fix"; f.textContent = "✎ " + fix; el.append(f); }
+  if (fix) {
+    const f = document.createElement("div"); f.className = "fix";
+    const t = document.createElement("div"); t.textContent = "✎ " + fix;
+    f.append(t);
+    const target = correctedPhrase(fix);
+    if (target && voice.canListen) {
+      const b = document.createElement("button"); b.className = "say-it"; b.textContent = "🎤 Dilo bien";
+      const v = document.createElement("div"); v.className = "verdict"; v.hidden = true;
+      b.addEventListener("click", () => { if (state.phase === "idle") practise(target, b, v); });
+      f.append(b, v);
+    }
+    el.append(f);
+  }
   const b = document.createElement("button"); b.className = "replay"; b.textContent = "🔊 Repetir";
   b.addEventListener("click", () => { if (state.phase === "idle") speakAndIdle(say); });
   el.append(b);
@@ -779,6 +797,7 @@ function setPhase(phase, status = "") {
     off: "Empezar",
     idle: voice.canListen ? "🎤 Hablar" : "⌨ Escribir",
     listening: "■ Enviar",
+    practice: "■ Listo",
     thinking: "Sam está pensando…",
     speaking: "⏭ Saltar",
   }[phase];
@@ -786,6 +805,7 @@ function setPhase(phase, status = "") {
     off: "",
     idle: voice.canListen ? "Pulsa para hablar." : "",
     listening: "Te escucho. Pulsa «Enviar» al terminar.",
+    practice: "",
     thinking: "",
     speaking: "Sam está hablando.",
   }[phase];
@@ -793,7 +813,8 @@ function setPhase(phase, status = "") {
   $("btn-type").innerHTML = phase === "listening" ? "⌫<br>Borrar frase" : "⌨<br>Escribir";
   $("btn-finish").innerHTML = phase === "listening" ? "✎<br>Editar" : "✓<br>Terminar";
   $("type-form").querySelector("button").disabled = phase === "thinking" || phase === "off";
-  $("btn-finish").disabled = phase === "off" || phase === "thinking";
+  $("btn-finish").disabled = phase === "off" || phase === "thinking" || phase === "practice";
+  $("btn-type").disabled = phase === "practice";
   $("dock").hidden = phase === "off";
   const tc = $("turn-chip");
   tc.hidden = state.turns === 0;
@@ -821,6 +842,73 @@ async function tutorTurn() {
     setPhase("idle", "");
     addError(aiErrorText(e), NO_RETRY.includes(e.code) ? null : tutorTurn);
     if (e.code === "no_key") openSettings();
+  }
+}
+
+// ================= Repetir la corrección =================
+// La corrección llega como: "lo que dijo" → "versión mejor". Nos quedamos con la segunda parte.
+function correctedPhrase(fix) {
+  const after = fix.split(/→|->/).slice(1).join(" ").trim();
+  return after.replace(/^["“”'‘’«»]+|["“”'‘’«»]+$/g, "").trim();
+}
+
+const words = (t) => norm(t.replace(/[’‘]/g, "'")).split(" ").filter(Boolean);
+
+// Alinea palabras (distancia de edición) y devuelve la nota y qué palabras de la frase correcta faltaron.
+function compareSaid(target, said) {
+  // Se compara normalizado, pero se muestran las palabras tal como las escribió Sam.
+  const shown = target.split(/\s+/).filter(t => words(t).length);
+  const a = shown.map(t => words(t).join(" ")), b = words(said);
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  const missed = new Set();
+  for (let i = a.length, j = b.length; i > 0;) {
+    if (j > 0 && a[i - 1] === b[j - 1] && d[i][j] === d[i - 1][j - 1]) { i--; j--; }
+    else if (j > 0 && d[i][j] === d[i - 1][j - 1] + 1) { missed.add(i - 1); i--; j--; }
+    else if (d[i][j] === d[i - 1][j] + 1) { missed.add(i - 1); i--; }
+    else j--;
+  }
+  const score = a.length ? 1 - d[a.length][b.length] / Math.max(a.length, b.length) : 0;
+  return { score, targetWords: shown, missed };
+}
+
+async function practise(target, btn, out) {
+  setPhase("practice", `Di: «${target}»`);
+  btn.disabled = true;
+  btn.textContent = "🎤 Te escucho…";
+  out.hidden = true;
+  try {
+    const said = await voice.listen(null, { single: true });
+    out.hidden = false;
+    out.className = "verdict";
+    out.textContent = "";
+    if (!said) {
+      out.textContent = "No te he oído. Prueba otra vez.";
+    } else {
+      const { score, targetWords, missed } = compareSaid(target, said);
+      const good = (t) => { const b = document.createElement("b"); b.textContent = t; out.append(b); };
+      if (score === 1) {
+        good("✓ ¡Perfecto!");
+      } else {
+        if (score >= 0.8) good("✓ ¡Casi perfecto! ");
+        out.append("Te he oído: «" + said + "». Fíjate en: ");
+        targetWords.forEach((w, i) => {
+          if (i) out.append(" ");
+          if (missed.has(i)) { const m = document.createElement("mark"); m.textContent = w; out.append(m); }
+          else out.append(w);
+        });
+      }
+    }
+    setPhase("idle");
+  } catch (e) {
+    setPhase("idle", VOICE_ERR_ES[e.code] || `Error del micrófono: ${e.code}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🎤 Otra vez";
+    scrollDown();
   }
 }
 
@@ -1154,7 +1242,7 @@ $("btn-main").addEventListener("click", () => {
       if (voice.canListen) listen();
       else { $("type-form").hidden = false; $("type-input").focus(); }
       break;
-    case "listening": voice.stop(); break;
+    case "listening": case "practice": voice.stop(); break;
     case "speaking": voice.stopSpeaking(); setPhase("idle"); break;
   }
 });
@@ -1171,7 +1259,7 @@ $("btn-type").addEventListener("click", () => {
 
 $("type-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  if (state.phase === "off" || state.phase === "thinking") return;
+  if (state.phase === "off" || state.phase === "thinking" || state.phase === "practice") return;
   if (state.phase === "listening") { state.afterListen = "discard"; voice.stop(); }
   voice.stopSpeaking();
   const text = $("type-input").value;
