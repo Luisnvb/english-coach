@@ -139,6 +139,11 @@ fieldset input, fieldset select { min-height: 48px; border-radius: 10px; border:
 .item .actions button { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); padding: 0 12px; font-weight: 700; }
 .item .actions .del.armed { border-color: var(--bad); color: var(--bad); }
 .item .meta-line { font-size: .82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.level { display: grid; gap: 6px; }
+.level-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.level-pick button { min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-weight: 700; }
+.level-pick button[aria-pressed="true"] { background: var(--tutor); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.level .hint { text-align: center; }
 .filters { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
 .filters button { flex: none; min-height: 44px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); padding: 0 14px; font-weight: 700; font-size: .9rem; }
 .filters button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
@@ -152,6 +157,7 @@ fieldset input, fieldset select { min-height: 48px; border-radius: 10px; border:
       <h1>English Coach</h1>
       <span id="mode-chip" class="chip">…</span>
       <span id="turn-chip" class="chip" hidden></span>
+      <span id="level-chip" class="chip" hidden></span>
     </div>
     <button id="btn-bank" class="icon-btn" aria-label="Banco de errores">📚</button>
     <button id="btn-settings" class="icon-btn" aria-label="Ajustes">⚙</button>
@@ -174,6 +180,14 @@ fieldset input, fieldset select { min-height: 48px; border-radius: 10px; border:
       </div>
       <p id="home-notice" class="notice" hidden></p>
       <div class="home-actions">
+        <div class="level">
+          <div id="level-pick" class="level-pick" role="group" aria-label="Nivel de hoy">
+            <button data-level="easy">🌱 Fácil</button>
+            <button data-level="normal">Normal</button>
+            <button data-level="challenge">🔥 Desafío</button>
+          </div>
+          <p id="level-desc" class="hint"></p>
+        </div>
         <button id="btn-free" class="primary">💬 Conversación libre</button>
         <button id="btn-roleplay">🎭 Role-play</button>
       </div>
@@ -326,6 +340,27 @@ function hintPrompt(spanish, lastTutorLine) {
     + `\n\nLearner (in Spanish): "${spanish}"`;
 }
 
+// Nivel del día: se añade al final de las reglas y manda sobre la longitud y el vocabulario.
+const LEVELS = {
+  easy: {
+    label: "🌱 Fácil", desc: "Sam habla más despacio, con frases cortas y palabras sencillas.", pace: 0.85,
+    rules: `LEVEL: EASY (overrides the length and vocabulary rules above). The learner finds it hard today.
+- Reply in 1-2 very short sentences (max ~20 words) with the most common everyday words. No idioms or phrasal verbs.
+- Ask one simple, concrete question (yes/no or either/or questions are fine).
+- Be extra encouraging. Only add a correction when the mistake makes the meaning unclear.`,
+  },
+  normal: { label: "Normal", desc: "Conversación a tu nivel (B1).", pace: 1, rules: "" },
+  challenge: {
+    label: "🔥 Desafío", desc: "Sam te pide respuestas más largas y usa vocabulario más rico.", pace: 1,
+    rules: `LEVEL: CHALLENGE (overrides the length and vocabulary rules above). Push the learner a bit beyond B1.
+- Reply in 2-3 sentences (max ~50 words). Naturally use one useful B2 word, idiom or phrasal verb per turn.
+- Ask open questions that need a longer answer: why, how, what would you do if, compare, give an example.
+- If their answer is short (under ~10 words), ask them to add more detail before moving on.
+- Correct the most useful mistake each turn, even small ones.`,
+  },
+};
+const level = () => LEVELS[prefs.read().level] ? prefs.read().level : "normal";
+
 const SCENARIOS = [
   { id: "interview", title: "Job interview", role: "an HR manager at a mid-sized tech company", setting: "a video job interview for an office job",
     goal: "Introduce yourself and explain one achievement you are proud of",
@@ -424,7 +459,7 @@ function addDays(day, n) { const d = new Date(day + "T12:00:00"); d.setDate(d.ge
 
 // ================= Preferencias (localStorage) =================
 const prefs = {
-  defaults: { accent: "en-US", voiceURI: "", rate: 0.95, theme: "system" },
+  defaults: { accent: "en-US", voiceURI: "", rate: 0.95, theme: "system", level: "normal" },
   read() {
     try { return { ...this.defaults, ...JSON.parse(localStorage.getItem("esc.prefs") || "{}") }; }
     catch { return { ...this.defaults }; }
@@ -444,7 +479,7 @@ class VoiceError extends Error { constructor(code) { super(code); this.code = co
 const voice = (() => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = "speechSynthesis" in window ? window.speechSynthesis : null;
-  let session = null;
+  let session = null, pace = 1;
 
   function pickVoice() {
     if (!synth) return null;
@@ -534,16 +569,17 @@ const voice = (() => {
         const v = pickVoice();
         const { accent, rate } = prefs.read();
         if (v) { u.voice = v; u.lang = v.lang; } else u.lang = accent;
-        u.rate = rate;
+        u.rate = rate * pace;
         let done = false;
         const end = () => { if (!done) { done = true; clearTimeout(guard); resolve(); } };
         // Chrome a veces no dispara onend: red de seguridad según la longitud
-        const guard = setTimeout(end, 4000 + text.length * 110 / rate);
+        const guard = setTimeout(end, 4000 + text.length * 110 / u.rate);
         u.onend = end; u.onerror = end;
         synth.speak(u);
       });
     },
     stopSpeaking() { if (synth) synth.cancel(); },
+    setPace(f) { pace = f; },
   };
 })();
 
@@ -1030,12 +1066,17 @@ async function startSession(scenario = null) {
   try { review = await store.dueForReview(isoDay()); } catch {}
   state.scenario = scenario;
   state.review = review;
+  const lv = LEVELS[level()];
+  voice.setPace(lv.pace);
   state.rules = TUTOR_RULES
+    + (lv.rules ? "\n\n" + lv.rules : "")
     + (scenario ? "\n\n" + roleplayRules(scenario) : "")
     + (review.length ? "\n\n" + reviewRules(review) : "");
   state.messages = [{ role: "user", content: kickoff(scenario, review.length > 0) }];
   state.turns = 0;
   state.startedAt = Date.now();
+  $("level-chip").hidden = level() === "normal";
+  $("level-chip").textContent = lv.label;
   const goal = $("goal");
   goal.hidden = !scenario;
   if (scenario) goal.innerHTML = `<b>🎭 ${scenario.title_es}.</b> Objetivo: ${scenario.goal_es}`;
@@ -1049,6 +1090,7 @@ function endSession() {
   state.turns = 0;
   state.scenario = null;
   state.review = [];
+  $("level-chip").hidden = true;
   try { state.wakeLock?.release(); } catch {}
   state.wakeLock = null;
   clearChat();
@@ -1288,6 +1330,18 @@ $("import-file").addEventListener("change", async (ev) => {
 });
 
 // ================= Inicio =================
+function paintLevel() {
+  const cur = level();
+  $("level-pick").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.level === cur)));
+  $("level-desc").textContent = LEVELS[cur].desc;
+}
+$("level-pick").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-level]");
+  if (!b) return;
+  prefs.write({ level: b.dataset.level });
+  paintLevel();
+});
+
 async function refreshHome() {
   let errors = [], sessions = [];
   try { [errors, sessions] = await Promise.all([store.listErrors(), store.listSessions()]); } catch {}
@@ -1299,6 +1353,7 @@ async function refreshHome() {
   const monday = addDays(today, -((new Date().getDay() + 6) % 7));
   const minutes = sessions.filter(s => s.date >= monday).reduce((a, s) => a + (s.minutes || 0), 0);
   const due = errors.filter(e => e.box < 5 && e.nextReview && e.nextReview <= today).length;
+  paintLevel();
   $("stat-streak").textContent = streak;
   $("stat-minutes").textContent = minutes;
   const box = $("home-due");
