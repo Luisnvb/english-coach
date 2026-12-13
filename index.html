@@ -139,6 +139,33 @@ fieldset input, fieldset select { min-height: 48px; border-radius: 10px; border:
 .item .actions button { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); padding: 0 12px; font-weight: 700; }
 .item .actions .del.armed { border-color: var(--bad); color: var(--bad); }
 .item .meta-line { font-size: .82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Progreso. Colores de las gráficas: una sola tinta (el azul de la app), pasado más tenue. */
+:root { --viz-now: #2346c4; --viz-past: #9fb0e6; --viz-grid: #e6e9ef; --viz-s1: #a9b8ee; --viz-s2: #6a84e0; --viz-s3: #2346c4; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --viz-now: #7b96ff; --viz-past: #3d4d80; --viz-grid: #262e3b; --viz-s1: #3a4f99; --viz-s2: #6a86f0; --viz-s3: #b3c2ff; } }
+:root[data-theme="dark"] { --viz-now: #7b96ff; --viz-past: #3d4d80; --viz-grid: #262e3b; --viz-s1: #3a4f99; --viz-s2: #6a86f0; --viz-s3: #b3c2ff; }
+.link-btn { min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); font-weight: 700; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 8px; min-width: 0; }
+.card h3 { margin: 0; }
+.card .hint { margin-top: -4px; }
+.stat .delta { font-size: .85rem; color: var(--muted); }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { fill: var(--muted); font: 11px var(--body); font-variant-numeric: tabular-nums; }
+.chart text.val { fill: var(--fg); font-weight: 700; }
+.chart .grid { stroke: var(--viz-grid); stroke-width: 1; }
+.chart .base { stroke: var(--line); stroke-width: 1; }
+.chart .hit { fill: transparent; cursor: pointer; }
+.chart .hit:focus { outline: none; }
+.chart .sel { fill: var(--fg); opacity: .06; }
+.tip { margin: 0; min-height: 1.5em; font-size: .95rem; }
+.card details summary { cursor: pointer; color: var(--accent); font-weight: 700; min-height: 44px; display: flex; align-items: center; }
+.card table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.card th, .card td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.card th:first-child, .card td:first-child { text-align: left; }
+.segbar { display: flex; gap: 2px; height: 28px; }
+.segbar div { border-radius: 4px; display: flex; align-items: center; padding: 0 8px; font-size: .85rem; font-weight: 700; white-space: nowrap; overflow: hidden; min-width: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .9rem; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; background: var(--c); }
 .level { display: grid; gap: 6px; }
 .level-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .level-pick button { min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-weight: 700; }
@@ -173,6 +200,7 @@ fieldset input, fieldset select { min-height: 48px; border-radius: 10px; border:
         <div class="stat"><b id="stat-streak">0</b><span>días seguidos</span></div>
         <div class="stat"><b id="stat-minutes">0</b><span>minutos esta semana</span></div>
       </div>
+      <button id="btn-progress" class="link-btn">📈 Ver tu progreso</button>
       <p id="home-due" class="due" hidden></p>
       <div id="home-setup" class="notice" hidden>
         <p>Para hablar con Sam necesitas pegar tu API key de Anthropic una vez.</p>
@@ -258,6 +286,45 @@ fieldset input, fieldset select { min-height: 48px; border-radius: 10px; border:
       <input id="import-file" type="file" accept="application/json,.json" hidden>
       <p id="backup-status" class="hint"></p>
     </fieldset>
+  </div>
+</section>
+
+<section id="progress" class="screen" hidden aria-labelledby="h-progress">
+  <div class="inner pad">
+    <div class="head">
+      <h2 id="h-progress">Tu progreso</h2>
+      <button class="icon-btn close-screen" aria-label="Cerrar progreso">✕</button>
+    </div>
+    <p id="prog-empty" class="notice" hidden>Todavía no hay sesiones. Termina una conversación con «Terminar» y aquí verás tu progreso.</p>
+    <div class="stats">
+      <div class="stat"><b id="prog-min">0</b><span>minutos esta semana</span><span id="prog-min-delta" class="delta"></span></div>
+      <div class="stat"><b id="prog-ses">0</b><span>sesiones esta semana</span><span id="prog-ses-delta" class="delta"></span></div>
+    </div>
+    <div class="card">
+      <h3>Minutos por semana</h3>
+      <p class="hint">Últimas 8 semanas. Toca una barra para ver el detalle.</p>
+      <div id="chart-minutes" class="chart"></div>
+      <p id="tip-minutes" class="tip" aria-live="polite"></p>
+      <details><summary>Ver los datos</summary><table id="tbl-minutes"></table></details>
+    </div>
+    <div class="card">
+      <h3>Errores cada 10 turnos</h3>
+      <p class="hint">Cuanto más baja, mejor. Es una tendencia aproximada: el resumen guarda como mucho 3 errores por sesión.</p>
+      <div id="chart-errors" class="chart"></div>
+      <p id="tip-errors" class="tip" aria-live="polite"></p>
+      <details><summary>Ver los datos</summary><table id="tbl-errors"></table></details>
+    </div>
+    <div class="card">
+      <h3>Tu banco de errores</h3>
+      <p id="bank-total" class="hint"></p>
+      <div id="bank-bar" class="segbar" role="img"></div>
+      <div id="bank-legend" class="legend"></div>
+    </div>
+    <div class="card">
+      <h3>Lo que más repites</h3>
+      <p class="hint">Errores que te ha marcado Sam en más de una sesión.</p>
+      <ul id="repeat-list" class="list"></ul>
+    </div>
   </div>
 </section>
 
@@ -1198,7 +1265,7 @@ async function finishSession() {
     await store.saveSession({
       id: `s_${today}T${String(now.getHours()).padStart(2, "0")}-${String(now.getMinutes()).padStart(2, "0")}`,
       date: today, mode: state.scenario ? "roleplay" : "free", scenario: state.scenario ? state.scenario.id : null,
-      minutes, turns: state.turns, errorIds: saved.map(e => e.id), phrases: summary.phrases,
+      minutes, turns: state.turns, errorIds: saved.map(e => e.id), phrases: summary.phrases, level: level(),
     });
     savedMsg = saved.length ? `${saved.length} ${saved.length === 1 ? "error guardado" : "errores guardados"} en tu banco.` : "Sin errores nuevos que guardar.";
     if (rev.length) {
@@ -1293,6 +1360,172 @@ async function renderBank() {
     li.querySelector(".actions").append(del);
     list.append(li);
   }
+}
+
+// ================= Progreso =================
+const SVGNS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs = {}, text) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text != null) el.textContent = text;
+  return el;
+}
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const esNum = (v) => String(v).replace(".", ",");
+const shortDay = (day) => { const [, m, d] = day.split("-").map(Number); return `${d} ${MONTHS[m - 1]}`; };
+const weekStart = (day) => addDays(day, -((new Date(day + "T12:00:00").getDay() + 6) % 7));
+// Límite del eje: un número redondo por encima del máximo, con 2 marcas intermedias.
+function niceMax(v) {
+  if (v <= 0) return 3;
+  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find(s => s * 3 >= v) || Math.ceil(v / 3);
+  return step * 3;
+}
+
+// Agrupa las sesiones en las últimas n semanas (de lunes a domingo).
+function weeklyStats(sessions, n = 8) {
+  const cur = weekStart(isoDay());
+  const weeks = Array.from({ length: n }, (_, i) => ({ start: addDays(cur, -7 * (n - 1 - i)), minutes: 0, sessions: 0, turns: 0, errors: 0 }));
+  for (const s of sessions) {
+    const w = weeks.find(x => x.start === weekStart(s.date));
+    if (!w) continue;
+    w.minutes += s.minutes || 0; w.sessions++; w.turns += s.turns || 0; w.errors += (s.errorIds || []).length;
+  }
+  for (const w of weeks) w.rate = w.turns ? Math.round(w.errors / w.turns * 100) / 10 : null;
+  return weeks;
+}
+
+// Gráfica de una serie por semana: columnas (minutos) o línea (errores). Tocar una semana la describe en `tip`.
+function weekChart(box, tip, weeks, { kind, value, describe }) {
+  const W = 340, H = 170, L = 26, R = 8, T = 16, B = 22;
+  const pw = W - L - R, ph = H - T - B, slot = pw / weeks.length;
+  const vals = weeks.map(value);
+  const max = niceMax(Math.max(0, ...vals.filter(v => v != null)));
+  const y = (v) => T + ph - (v / max) * ph;
+  const x = (i) => L + slot * i + slot / 2;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "group" });
+  for (let k = 0; k <= 3; k++) {
+    const v = max / 3 * k, yy = y(v);
+    svg.append(svgEl("line", { x1: L, x2: W - R, y1: yy, y2: yy, class: k ? "grid" : "base" }));
+    svg.append(svgEl("text", { x: L - 6, y: yy + 4, "text-anchor": "end" }, esNum(Number.isInteger(v) ? v : v.toFixed(1))));
+  }
+  const sel = svgEl("rect", { class: "sel", y: T - 6, height: ph + 6, width: slot, rx: 6, visibility: "hidden" });
+  svg.append(sel);
+  const last = weeks.length - 1;
+  weeks.forEach((w, i) => svg.append(svgEl("text", { x: x(i), y: H - 6, "text-anchor": "middle" }, i === last ? "Esta" : shortDay(w.start))));
+  if (kind === "bar") {
+    const bw = Math.min(24, slot - 8);
+    vals.forEach((v, i) => {
+      if (!v) return;
+      const h = Math.max(2, (v / max) * ph), x0 = x(i) - bw / 2, y0 = T + ph - h, r = Math.min(4, h);
+      svg.append(svgEl("path", { fill: i === last ? "var(--viz-now)" : "var(--viz-past)",
+        d: `M${x0},${T + ph} V${y0 + r} Q${x0},${y0} ${x0 + r},${y0} H${x0 + bw - r} Q${x0 + bw},${y0} ${x0 + bw},${y0 + r} V${T + ph} Z` }));
+    });
+  } else {
+    // Línea con huecos donde no hubo sesiones.
+    let d = "", open = false;
+    vals.forEach((v, i) => { if (v == null) { open = false; return; } d += `${open ? "L" : "M"}${x(i)},${y(v)} `; open = true; });
+    if (d) svg.append(svgEl("path", { d, fill: "none", stroke: "var(--viz-now)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    vals.forEach((v, i) => { if (v != null) svg.append(svgEl("circle", { cx: x(i), cy: y(v), r: 4, fill: "var(--viz-now)", stroke: "var(--surface)", "stroke-width": 2 })); });
+  }
+  // Etiqueta solo en la última semana con datos.
+  const li = vals.map((v, i) => v ? i : -1).filter(i => i >= 0).pop();
+  if (li != null) svg.append(svgEl("text", { class: "val", x: x(li), y: y(vals[li]) - 8, "text-anchor": "middle" }, esNum(vals[li])));
+  const pick = (i) => {
+    sel.setAttribute("x", L + slot * i); sel.setAttribute("visibility", "visible");
+    tip.textContent = describe(weeks[i], i === last);
+  };
+  weeks.forEach((w, i) => {
+    const hit = svgEl("rect", { class: "hit", x: L + slot * i, y: 0, width: slot, height: H, tabindex: 0, role: "button",
+      "aria-label": describe(w, i === last) });
+    hit.addEventListener("click", () => pick(i));
+    hit.addEventListener("mouseenter", () => pick(i));
+    hit.addEventListener("focus", () => pick(i));
+    svg.append(hit);
+  });
+  box.replaceChildren(svg);
+  pick(li != null ? li : last);
+}
+
+function fillTable(table, head, rows) {
+  table.replaceChildren();
+  const tr = document.createElement("tr");
+  head.forEach(h => { const th = document.createElement("th"); th.textContent = h; tr.append(th); });
+  table.append(tr);
+  rows.forEach(r => { const row = document.createElement("tr"); r.forEach(c => { const td = document.createElement("td"); td.textContent = c; row.append(td); }); table.append(row); });
+}
+
+function deltaText(now, before, unit) {
+  if (!before && !now) return "";
+  if (!before) return "la semana pasada: 0";
+  const diff = now - before;
+  return diff === 0 ? "igual que la semana pasada" : `${diff > 0 ? "▲" : "▼"} ${Math.abs(diff)}${unit ? " " + unit : ""} vs la semana pasada`;
+}
+
+async function openProgress() {
+  let errors = [], sessions = [];
+  try { [errors, sessions] = await Promise.all([store.listErrors(), store.listSessions()]); } catch {}
+  const weeks = weeklyStats(sessions);
+  const now = weeks[weeks.length - 1], prev = weeks[weeks.length - 2];
+  $("prog-empty").hidden = sessions.length > 0;
+  $("prog-min").textContent = now.minutes;
+  $("prog-ses").textContent = now.sessions;
+  $("prog-min-delta").textContent = deltaText(now.minutes, prev.minutes, "min");
+  $("prog-ses-delta").textContent = deltaText(now.sessions, prev.sessions, "");
+
+  const label = (w, isNow) => isNow ? "Esta semana" : `Semana del ${shortDay(w.start)}`;
+  weekChart($("chart-minutes"), $("tip-minutes"), weeks, { kind: "bar", value: w => w.minutes,
+    describe: (w, isNow) => `${label(w, isNow)}: ${w.minutes} min en ${w.sessions} ${w.sessions === 1 ? "sesión" : "sesiones"}.` });
+  weekChart($("chart-errors"), $("tip-errors"), weeks, { kind: "line", value: w => w.rate,
+    describe: (w, isNow) => w.rate == null ? `${label(w, isNow)}: sin sesiones.`
+      : `${label(w, isNow)}: ${esNum(w.rate)} errores cada 10 turnos (${w.errors} en ${w.turns} turnos).` });
+  fillTable($("tbl-minutes"), ["Semana", "Minutos", "Sesiones"], weeks.map((w, i) => [label(w, i === weeks.length - 1), w.minutes, w.sessions]));
+  fillTable($("tbl-errors"), ["Semana", "Cada 10 turnos", "Errores", "Turnos"],
+    weeks.map((w, i) => [label(w, i === weeks.length - 1), w.rate == null ? "—" : esNum(w.rate), w.errors, w.turns]));
+
+  // Banco: nuevos (caja 1), aprendiendo (2-4), dominados (5).
+  const parts = [
+    { name: "Nuevos", n: errors.filter(e => (e.box || 1) <= 1).length, c: "var(--viz-s1)", ink: "var(--fg)" },
+    { name: "Aprendiendo", n: errors.filter(e => e.box >= 2 && e.box <= 4).length, c: "var(--viz-s2)", ink: "#ffffff" },
+    { name: "Dominados", n: errors.filter(e => e.box >= 5).length, c: "var(--viz-s3)", ink: "var(--surface)" },
+  ];
+  const total = errors.length;
+  $("bank-total").textContent = total ? `${total} ${total === 1 ? "error guardado" : "errores guardados"}.` : "Aún no hay errores guardados.";
+  const bar = $("bank-bar");
+  bar.replaceChildren();
+  bar.hidden = !total;
+  bar.setAttribute("aria-label", parts.map(p => `${p.name}: ${p.n}`).join(", "));
+  for (const p of parts) {
+    if (!p.n) continue;
+    const seg = document.createElement("div");
+    seg.style.flex = String(p.n);
+    seg.style.background = p.c;
+    seg.style.color = p.ink;
+    seg.title = `${p.name}: ${p.n}`;
+    if (p.n / total >= 0.12) seg.textContent = p.n;
+    bar.append(seg);
+  }
+  $("bank-legend").replaceChildren(...parts.map(p => {
+    const sp = document.createElement("span"); sp.style.setProperty("--c", p.c); sp.textContent = `${p.name} (${p.n})`; return sp;
+  }));
+  $("bank-legend").hidden = !total;
+
+  const rep = errors.filter(e => (e.timesSeen || 1) > 1).sort((a, b) => b.timesSeen - a.timesSeen).slice(0, 5);
+  const list = $("repeat-list");
+  list.replaceChildren();
+  if (!rep.length) {
+    const li = document.createElement("li"); li.className = "hint";
+    li.textContent = total ? "Ninguno de momento. ¡Bien!" : "Aquí aparecerán cuando tengas errores guardados.";
+    list.append(li);
+  }
+  for (const e of rep) {
+    const li = document.createElement("li"); li.className = "item";
+    const said = document.createElement("span"); said.className = "said"; said.textContent = e.said;
+    const ok = document.createElement("b"); ok.textContent = e.correct;
+    const n = document.createElement("span"); n.className = "hint"; n.textContent = `Te ha pasado ${e.timesSeen} veces.`;
+    li.append(said, ok, n);
+    list.append(li);
+  }
+  openScreen("progress");
 }
 
 function openBank() {
@@ -1455,6 +1688,7 @@ window.addEventListener("popstate", () => {
 $("btn-sum-bank").addEventListener("click", openBank);
 $("btn-sum-home").addEventListener("click", closeScreen);
 $("btn-bank").addEventListener("click", openBank);
+$("btn-progress").addEventListener("click", openProgress);
 document.querySelectorAll(".close-screen").forEach(b => b.addEventListener("click", closeScreen));
 
 document.addEventListener("visibilitychange", async () => {
